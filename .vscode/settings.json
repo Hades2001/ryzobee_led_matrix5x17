@@ -1,0 +1,8 @@
+{
+    "files.associations": {
+        "freertos.h": "c",
+        "esp_log.h": "c",
+        "rmt_tx.h": "c",
+        "chrono": "c"
+    }
+}
