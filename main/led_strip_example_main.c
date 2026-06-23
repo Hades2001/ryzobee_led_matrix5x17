@@ -27,7 +27,7 @@ static uint32_t led_matrix[17][5];
 /* 5x4 digit font, each row packed into high 4 bits (bit7..bit4) */
 static const uint8_t font_dictionary[10][5] = {
     /* 0 */ { 0x60, 0x50, 0xA0, 0xA0, 0xC0 }, // 0 1 1 0 / 0 1 0 1 / 1 0 1 0 / 1 0 1 0 / 1 1 0 0
-    /* 1 */ { 0x60, 0x20, 0x40, 0x40, 0x80 }, // 0 1 1 0 / 0 0 1 0 / 0 1 0 0 / 0 1 0 0 / 1 0 0 0
+    /* 1 */ { 0x20, 0x60, 0x40, 0x40, 0x80 }, // 0 0 1 0 / 0 1 1 0 / 0 1 0 0 / 0 1 0 0 / 1 0 0 0
     /* 2 */ { 0x60, 0x10, 0xE0, 0x80, 0xC0 }, // 0 1 1 0 / 0 0 0 1 / 1 1 1 0 / 1 0 0 0 / 1 1 0 0
     /* 3 */ { 0x60, 0x10, 0x60, 0xA0, 0xC0 }, // 0 1 1 0 / 0 0 0 1 / 0 1 1 0 / 1 0 1 0 / 1 1 0 0
     /* 4 */ { 0x40, 0x50, 0x60, 0x20, 0x40 }, // 0 1 0 0 / 0 1 0 1 / 0 1 1 0 / 0 0 1 0 / 0 1 0 0
@@ -156,6 +156,39 @@ void set_pixel(int x, int y, uint32_t color){
     led_strip_pixels[temp * 3 + 1] = (color >> 16) & 0xFF;
 }
 
+void set_pixel_with_alpha(int x, int y, uint32_t color){
+    int temp = 0;
+    x = 16 - x;
+    y = 4 - y;
+    temp = ( x % 2 == 1 ) ? ((x * 5) + ( 4 - y )) : ((x * 5) + y);
+
+    uint8_t alpha = (color >> 24) & 0xFF;
+    if (alpha == 0) {
+        return;
+    }
+
+    int idx = temp * 3;
+    uint8_t src_r = (color >> 16) & 0xFF;
+    uint8_t src_g = (color >> 8) & 0xFF;
+    uint8_t src_b = color & 0xFF;
+
+    if (alpha == 255) {
+        led_strip_pixels[idx + 0] = src_r;
+        led_strip_pixels[idx + 1] = src_g;
+        led_strip_pixels[idx + 2] = src_b;
+        return;
+    }
+
+    uint8_t inv_alpha = 255 - alpha;
+    uint8_t dst_r = led_strip_pixels[idx + 0];
+    uint8_t dst_g = led_strip_pixels[idx + 1];
+    uint8_t dst_b = led_strip_pixels[idx + 2];
+
+    led_strip_pixels[idx + 0] = (src_r * alpha + dst_r * inv_alpha + 127) / 255;
+    led_strip_pixels[idx + 1] = (src_g * alpha + dst_g * inv_alpha + 127) / 255;
+    led_strip_pixels[idx + 2] = (src_b * alpha + dst_b * inv_alpha + 127) / 255;
+}
+
 void clear_pixel(int x, int y){
     memset(led_strip_pixels, 0, EXAMPLE_LED_NUMBERS * 3);
 }
@@ -165,12 +198,11 @@ void flush_pixels(){
     ESP_ERROR_CHECK(rmt_tx_wait_all_done(leds_info.led_chan, portMAX_DELAY));
 }
 
-void display_number(uint8_t x, uint8_t number, uint32_t color)
+void display_number(uint8_t x, uint8_t number, uint32_t color,uint32_t background_color,bool point_on,uint32_t point_color)
 {
     if (number > 9) {
         return;
     }
-
     for (int row = 0; row < 5; row++) {
         uint8_t row_data = font_dictionary[number][row];
         for (int col = 0; col < 4; col++) {
@@ -179,7 +211,32 @@ void display_number(uint8_t x, uint8_t number, uint32_t color)
                 continue;
             }
             if (row_data & (0x80 >> col)) {
-                set_pixel(px, row, color);
+                set_pixel_with_alpha(px, row, color);
+            } else {
+                set_pixel_with_alpha(px, row, background_color);
+            }
+        }
+    }
+    if (point_on) {
+        set_pixel_with_alpha(x + 3, 5, point_color);
+    }
+}
+
+typedef uint32_t (*color_callback_ptr)(uint8_t x, uint8_t y, uint32_t param);
+
+void display_number_colorcallback(uint8_t x, uint8_t number, color_callback_ptr color_callback_ptr, uint32_t param){
+    if (number > 9) {
+        return;
+    }
+    for (int row = 0; row < 5; row++) {
+        uint8_t row_data = font_dictionary[number][row];
+        for (int col = 0; col < 4; col++) {
+            int px = x + col;
+            if (px >= 17) {
+                continue;
+            }
+            if (row_data & (0x80 >> col)) {
+                set_pixel(px, row, color_callback_ptr(px, row, param));
             } else {
                 set_pixel(px, row, 0);
             }
@@ -238,10 +295,14 @@ uint32_t led_strip_hsv2rgb(uint32_t h, uint32_t s, uint32_t v)
 void rainbow_chase(int offset){
     for(int i = 0; i < 17; i++){
         for(int j = 0; j < 5; j++){
-            set_pixel(i, j, led_strip_hsv2rgb(i * 5 + j + offset, 100, 20));
+            set_pixel(i, j, led_strip_hsv2rgb(i * 4 + j + offset, 100, 15));
         }
     }
     flush_pixels();
+}
+
+uint32_t rainbow_color_callback(uint8_t x, uint8_t y, uint32_t param){
+    return led_strip_hsv2rgb(x * 4 + y + param, 100, 30);
 }
 
 void app_main(void)
@@ -249,15 +310,20 @@ void app_main(void)
     ESP_LOGI(TAG, "Create RMT TX channel");
     led_init(&leds_info);
     int offset = 0;
-    display_number(0, 8, 0x200000);
-    display_number(4, 9, 0x200000);
-    display_number(8, 0, 0x200000);
-    display_number(12, 1, 0x200000);
-
+    //display_number(0, 8, 0x200000, 0x000000, true, 0x00007f);
+    //display_number(4, 9, 0x200000, 0x000000, false, 0x000000);
+    //display_number(8, 0, 0x200000, 0x000000, false, 0x000000);
+    //display_number(12, 1, 0x200000, 0x000000, false, 0x000000);
 
     flush_pixels();
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(EXAMPLE_FRAME_DURATION_MS));
+
+        display_number_colorcallback(0 , 8, rainbow_color_callback, offset);
+        display_number_colorcallback(4 , 9, rainbow_color_callback, offset);
+        display_number_colorcallback(8 , 0, rainbow_color_callback, offset);
+        display_number_colorcallback(12, 1, rainbow_color_callback, offset);
+        flush_pixels();
         //set_pixel(offset % 17, offset / 17, 0x200000);
         //flush_pixels();
         //rainbow_chase(offset);
