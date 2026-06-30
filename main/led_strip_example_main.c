@@ -23,6 +23,8 @@
 #define EXAMPLE_LED_NUMBERS         19*5
 
 #define EXAMPLE_FRAME_DURATION_MS   20
+#define TIME_ANIM_SIGMA             12.0f
+#define TIME_ANIM_MIN_FACTOR        0.01f
 #define EXAMPLE_ANGLE_INC_FRAME     0.02
 #define EXAMPLE_ANGLE_INC_LED       0.3
 
@@ -435,21 +437,14 @@ void wave_animation(int offset){
     push_hsvcanvas2led_strip(canvas);
 }
 
-uint32_t rainbow_color_callback(uint8_t x, uint8_t y, uint32_t param){
-    return led_strip_hsv2rgb((18-x) * 2 + y + param/3, 100, (param < 10) ? param : 10);
-}
-
 led_color_t rainbow_canvas_callback(uint8_t x, uint8_t y, uint32_t param){
     return (led_color_t){
         .hsv = {
             .h = (18-x) * 2 + y + param/3,
             .s = 100,
-            .v = (param < 10) ? param : 10,
+            .v = (param < 20) ? param : 20,
         }
     };
-}
-uint32_t rainbow_color_callback_point(uint8_t x, uint8_t y, uint32_t param){
-    return led_strip_hsv2rgb((18-x) * 2 + y + param/3, 100, sinf(((18-x)+param)*2*M_PI/100) * 5 + 5);
 }
 
 led_color_t rainbow_canvas_callback_point(uint8_t x, uint8_t y, uint32_t param){
@@ -577,7 +572,7 @@ static void wifi_init_sta(void)
     ESP_LOGI(TAG, "WiFi init done, connecting to SSID: %s", EXAMPLE_WIFI_SSID);
 }
 
-static void get_local_time(uint8_t *hour, uint8_t *minute)
+static void get_local_time(uint8_t *hour, uint8_t *minute,uint8_t *second)
 {
     time_t now;
     struct tm timeinfo;
@@ -586,6 +581,33 @@ static void get_local_time(uint8_t *hour, uint8_t *minute)
     localtime_r(&now, &timeinfo);
     *hour = (uint8_t)timeinfo.tm_hour;
     *minute = (uint8_t)timeinfo.tm_min;
+    *second = (uint8_t)timeinfo.tm_sec;
+}
+
+static float time_anim_gaussian_factor(float pos, float param)
+{
+    float diff = pos - param;
+    float g = expf(-(diff * diff) / (2.0f * TIME_ANIM_SIGMA * TIME_ANIM_SIGMA));
+    return 1.0f - (1.0f - TIME_ANIM_MIN_FACTOR) * g;
+}
+
+static void display_time_animation(led_color_t (*canvas)[5], led_color_t (*canvas_animation)[5], uint32_t param)
+{
+    for (int i = 0; i < 19; i++) {
+        for (int j = 0; j < 5; j++) {
+            if (canvas[i][j].hsv.v == 0) {
+                continue;
+            }
+            if((((float)param - TIME_ANIM_SIGMA * 4 ) >= 0) && (((float)param - TIME_ANIM_SIGMA * 4 ) < 19)){
+                if( i > ((float)param - TIME_ANIM_SIGMA * 4 )){
+                    canvas[i][j].hsv = canvas_animation[i][j].hsv;
+                }
+            }
+            uint8_t base_v = canvas[i][j].hsv.v;
+            float factor = time_anim_gaussian_factor(i, (float)param - TIME_ANIM_SIGMA * 4);
+            canvas[i][j].hsv.v = (uint8_t)(base_v * factor);
+        }
+    }
 }
 
 void app_main(void)
@@ -616,31 +638,33 @@ void app_main(void)
     clear_pixel();
     flush_pixels();
 
-    uint8_t hour = 0;
-    uint8_t minute = 0,minute_old = 0;
+    uint8_t hour,minute,second = 0,second_old = 0;
+    int frame_count = 0;
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(EXAMPLE_FRAME_DURATION_MS));
         status = network_time_get_status();
         if (status.ntp_status == NTP_STATUS_SYNCED) {
-            get_local_time(&hour, &minute);
+            get_local_time(&hour, &minute, &second);
         }
-        if(minute_old != minute){
-            //clear_canvas(canvas);
-            //display_timeHHMM_canvas_callback(canvas, hour, minute, rainbow_canvas_callback, offset);
-            //display_number_canvas_callback(canvas, 8 , 16,rainbow_canvas_callback_point, offset);
-            //push_hsvcanvas2led_strip(canvas);
-            //offset += 1;
+        if( second != second_old ){
+            if( second == 59 ){
+                ESP_LOGI(TAG, "Second changed to 59");
+                frame_count = 0;
+                memcpy(canvas_animation, canvas, sizeof(canvas));
+            }
+            second_old = second;
         }
-        //clear_pixel();
-        //display_timeHHMM_colorcallback(hour, minute, rainbow_color_callback, offset);
-        //display_number_colorcallback(8 , 16,rainbow_color_callback_point, offset);
-        //flush_pixels();
+
         clear_canvas(canvas);
         display_timeHHMM_canvas_callback(canvas, hour, minute, rainbow_canvas_callback, offset);
         display_number_canvas_callback(canvas, 8 , 16,rainbow_canvas_callback_point, offset);
+
+        if(frame_count < (int)(TIME_ANIM_SIGMA * 10)){
+            display_time_animation(canvas, canvas_animation, frame_count);
+            frame_count++;
+        }
+
         push_hsvcanvas2led_strip(canvas);
         offset += 1;
-
-        minute_old = minute;
     }
 }
